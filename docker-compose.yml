@@ -1,0 +1,57 @@
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: notes-db
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD}
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql_data:/var/opt/mssql
+    restart: unless-stopped
+
+  # One-shot job: waits for SQL Server to accept connections, then applies schema.sql.
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: notes-db-init
+    depends_on:
+      - db
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+    volumes:
+      - ./backend/NotesApi/Data/schema.sql:/schema.sql:ro
+      - ./docker/wait-for-db.sh:/wait-for-db.sh:ro
+    entrypoint: ["/bin/bash", "/wait-for-db.sh"]
+
+  api:
+    build:
+      context: ./backend/NotesApi
+    container_name: notes-api
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: "Server=db,1433;Database=NotesAppDb;User Id=sa;Password=${SA_PASSWORD};TrustServerCertificate=True"
+      Jwt__Key: ${JWT_KEY}
+      Jwt__Issuer: NotesApi
+      Jwt__Audience: NotesApiClient
+      Jwt__ExpiryMinutes: "120"
+      Cors__AllowedOrigins__0: "http://localhost:5173"
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./frontend/notes-app
+    container_name: notes-web
+    depends_on:
+      - api
+    ports:
+      - "5173:80"
+    restart: unless-stopped
+
+volumes:
+  mssql_data:
